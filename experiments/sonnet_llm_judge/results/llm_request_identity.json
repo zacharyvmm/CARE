@@ -1,0 +1,73 @@
+{
+  "run_label": "sonnet-5-5-low-v1",
+  "condition_name": "LLMJudge (Sonnet 5.5, low)",
+  "executed_config": {
+    "provider": "Anthropic",
+    "endpoint": "https://api.anthropic.com/v1",
+    "anthropic_version": "2023-06-01",
+    "model": "claude-sonnet-5-5",
+    "thinking": {
+      "type": "adaptive"
+    },
+    "output_config": {
+      "effort": "low"
+    },
+    "temperature": null,
+    "max_tokens": 1024,
+    "batch_api": true,
+    "refusal_policy": "fail_closed"
+  },
+  "pricing_usd_per_mtok": {
+    "input": 1.0,
+    "output": 5.0,
+    "cache_write": 1.25,
+    "cache_read": 0.1
+  },
+  "request_fingerprint": "13ab00f041b59f52c825ff355399328d85dc9bb5f11d1c1829096a92db9b4854",
+  "started_utc": "2026-12-09T07:59:22.055778+00:00",
+  "finished_utc": "2026-12-09T08:09:28.960601+00:00",
+  "batches": [
+    {
+      "run": 1,
+      "batch_id": "msgbatch_01NDU5hvdT4r5orBQp9y2iaR",
+      "created_at": "2026-12-09T07:59:23.767741+00:00",
+      "ended_at": "2026-12-09T08:09:15.340876+00:00",
+      "n_requests": 11665,
+      "request_counts": {
+        "processing": 0,
+        "succeeded": 11665,
+        "errored": 0,
+        "canceled": 0,
+        "expired": 0
+      }
+    },
+    {
+      "run": 2,
+      "batch_id": "msgbatch_01X9Mxe5WYMT93WiPaDRFDDH",
+      "created_at": "2026-12-09T07:59:24.926954+00:00",
+      "ended_at": "2026-12-09T08:08:53.811205+00:00",
+      "n_requests": 11665,
+      "request_counts": {
+        "processing": 0,
+        "succeeded": 11665,
+        "errored": 0,
+        "canceled": 0,
+        "expired": 0
+      }
+    },
+    {
+      "run": 3,
+      "batch_id": "msgbatch_01VBPFeQ2YfaBtSkjtEAX4jJ",
+      "created_at": "2026-12-09T07:59:26.166440+00:00",
+      "ended_at": "2026-12-09T08:09:16.961579+00:00",
+      "n_requests": 11665,
+      "request_counts": {
+        "processing": 0,
+        "succeeded": 11665,
+        "errored": 0,
+        "canceled": 0,
+        "expired": 0
+      }
+    }
+  ]
+}
