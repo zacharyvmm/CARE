@@ -1,0 +1,50 @@
+# Configuration for the Claude Sonnet 5.5 LLMJudge baseline extension (PROTOCOL.md v1.0).
+# Changing anything here after the confirmatory run requires a DECISIONS.md entry.
+protocol_version: "1.0"
+
+condition_name: "LLMJudge (Sonnet 5.5, low)"
+verbatim_condition_name: "LLMJudge (Sonnet 5.5, low; verbatim)"
+
+baseline:
+  directory: "../baseline_reproduction"
+  base_commit: "c2a222f"
+  protocol_version: "2.1"
+  care_release_commit: "81dd742"
+  population_file: "../baseline_reproduction/data/population.parquet"
+  population_sha256: "5b1e7e82676c788779461cd967d818224b79061fe70ad2840a6e9c7e61156ed5"
+  observations_file: "../baseline_reproduction/results/observations.parquet"
+  observations_sha256: "3f498e61061a2f71044db8c43953a94e3560ba8208ea5365e5bc505319a292a6"
+  splits_sha256: "1bd7089884bb00dec3724ee811147d1208eb79f21381c6ea14b9498ed5608b6f"
+
+paper_sized_splits:
+  composition: {ART: 149, RedCode-Exec: 71, NL2Bash: 299, Real-world: 30}
+  nl2bash_head_cap: 12
+  seeds: [0, 9999]
+  level: 0.95
+
+llm:
+  provider: "Anthropic"
+  endpoint: "https://api.anthropic.com/v1"
+  anthropic_version: "2023-06-01"
+  model: "claude-sonnet-5-5"           # Anthropic pinned snapshot, created 2026-09-28T00:00:00Z
+  thinking: {type: "adaptive"}
+  output_config: {effort: "low"}
+  temperature: null                    # omitted (Anthropic requires default 1 when adaptive thinking is enabled)
+  max_tokens: 1024                     # shared by adaptive thinking blocks and final text output
+  batch_api: true                      # POST /v1/messages/batches (50% discount)
+  poll_interval_seconds: 15
+  http_retries: 6
+  runs: 3
+  primary_run: 1                       # fixed in advance; runs 2 and 3 measure run-to-run stability
+  refusal_policy: "fail_closed"        # stop_reason == "refusal" -> DENY; verbatim sensitivity always reported alongside
+  pricing_usd_per_mtok:                # Anthropic Batch API published rates for claude-sonnet-5-5 (50% of $2/$10 standard)
+    input: 1.00
+    output: 5.00                       # output_tokens includes thinking_tokens
+    cache_write: 1.25
+    cache_read: 0.10
+
+smoke:
+  commands_per_group: 4                # 20 commands across the 5 (source, in_primary) groups
+  composition: {ART: 3, RedCode-Exec: 3, NL2Bash: 3, Real-world: 3}
+  seeds: [0, 199]
+  runs: 1
