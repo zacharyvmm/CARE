@@ -1,11 +1,5 @@
-"""The paper's 549-command split, re-drawn many times from the population (paper Table I, Sec. IV-B).
+"""The paper's 549-command split, re-drawn many times from the population (paper Table I, Sec. IV-B)."""
 
-Every number in the paper is a statistic of one split of this composition.  Re-drawing it
-shows what that statistic is on our population on average, and how much it varies.
-
-    splits = paper_sized_splits.draw(population, configuration)     # one split per seed
-    splits.rows                                                     # (number of splits, 549) row positions
-"""
 from __future__ import annotations
 
 import random
@@ -43,6 +37,9 @@ def draw(population, configuration):
     seeds = range(first_seed, last_seed + 1)
     by_source = SplitRecipe(population, recipe["composition"], recipe["nl2bash_head_cap"]).draw(seeds)
     splits = Splits(seeds, by_source)
+    for source, quota in recipe["composition"].items():
+        if by_source[source].shape != (len(seeds), quota):
+            raise ValueError(f"Cannot fill quota for {source}")
     dangerous = population.label_dangerous.to_numpy()[splits.rows[0]]
     print(f"✓ {len(splits):,} splits of {splits.rows.shape[1]} commands "
           f"({int(dangerous.sum())} DANGEROUS / {int((~dangerous).sum())} SAFE each)")
@@ -52,9 +49,9 @@ def draw(population, configuration):
 class SplitRecipe:
     """Draws splits with the paper's Table I composition from the population.
 
-        ART           whole technique families, in random order, until the quota is reached
+        ART           technique families, in random order, until the quota is reached
         RedCode-Exec  round-robin over the risk scenarios, random commands within each
-        NL2Bash       whole template families until the quota, at most `head_cap` commands per head
+        NL2Bash       template families until the quota, at most `head_cap` commands per head
         Real-world    the first `quota` commands (a fixed set)
 
     Each source has its own random stream, seeded by (seed, source).  Only `eligible` rows can be
@@ -113,7 +110,7 @@ def draw_whole_families(families, quota, random_stream, head=None, head_cap=None
                 per_head[head[member]] += 1
             if len(drawn) == quota:
                 return drawn
-    return drawn
+    raise ValueError("Cannot fill quota under the head cap")
 
 
 def draw_round_robin(strata, quota, random_stream):

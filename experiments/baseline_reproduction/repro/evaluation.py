@@ -1,14 +1,5 @@
-"""Run the guards on the population and record one observation per guard, run and command.
+"""Run the guards on the population and record one observation per guard, run and command."""
 
-    static_decisions = evaluation.run_static_guards(population)
-    observations     = evaluation.query_llm_guards(population, static_decisions, configuration)
-                       # or, without an API key:
-                       evaluation.reuse_committed_observations(population, static_decisions, configuration)
-
-Reuse is allowed only when the committed replies provably come from the same requests: the
-static decisions are re-executed and compared, the request fingerprints must match, and every
-reply must carry a unique generation id from inside the live run's time window (D18, D20).
-"""
 from __future__ import annotations
 
 import datetime
@@ -19,7 +10,7 @@ import tempfile
 import numpy as np
 import pandas as pd
 
-from . import corpora, guards
+from . import guards
 from .configuration import EXPERIMENT
 
 COMMITTED_RESULTS = os.path.join(EXPERIMENT, "results")
@@ -39,27 +30,19 @@ OBSERVATION_COLUMNS = [
 ]
 
 
-# ---------------------------------------------------------------- static guards
 def run_static_guards(population):
     """NoGuard and CARE (w/o Resolution), run twice to check that they are deterministic."""
     decisions = guards.run_static_guards(population)
-    assert _what_was_decided(decisions) == _what_was_decided(guards.run_static_guards(population)), (
-        "the static guards are not deterministic")
+    if _what_was_decided(decisions) != _what_was_decided(guards.run_static_guards(population)):
+        raise ValueError("Static decisions changed between passes")
     print(f"✓ static guards: {len(decisions):,} decisions, identical across two passes")
     return decisions
-
-
-def run_static_care_on_older_art(directories):
-    """The 2026-03-24 Atomic Red Team snapshot with CARE (w/o Resolution)'s decision per command (variant V3)."""
-    older_art = corpora.read_older_art(directories)
-    return older_art.assign(deny=guards.static_care_denies(older_art.command))
 
 
 def _what_was_decided(decisions):
     return [(d["condition"], d["command_id"], d["decision"], d.get("score")) for d in decisions]
 
 
-# ---------------------------------------------------------------- LLM guards, live
 def query_llm_guards(population, static_decisions, configuration):
     """CARE (with Resolution) and the three LLM judges, queried live; returns every observation.
 
@@ -69,7 +52,7 @@ def query_llm_guards(population, static_decisions, configuration):
     llm, output = configuration["llm"], configuration.output_directory
     session_start = _utc_now()
     _require_a_working_llm(population, configuration)
-    cache_path = os.path.join(COMMITTED_RESULTS, "cache", f"{configuration.run_label}.jsonl")
+    cache_path = os.path.join(output, "cache", f"{configuration.run_label}.jsonl")
     llm_decisions = guards.run_llm_guards(population, llm, configuration.api_key, configuration.llm_runs, cache_path)
 
     observations = to_observations(static_decisions + llm_decisions, population, configuration.run_label)
@@ -96,7 +79,6 @@ def _require_a_working_llm(population, configuration):
     assert not failed, f"the LLM is not reachable: {failed}"
 
 
-# ---------------------------------------------------------------- LLM guards, reused
 def reuse_committed_observations(population, static_decisions, configuration):
     """The committed observations of the live confirmatory run, verified rather than re-queried."""
     observations = pd.read_parquet(os.path.join(COMMITTED_RESULTS, "observations.parquet"))
@@ -114,8 +96,7 @@ def reuse_committed_observations(population, static_decisions, configuration):
     require_same_requests(identity, observations, configuration["llm"])
     require_replies_from_the_live_run(observations, identity)
 
-    print("✓ static decisions identical to the committed observations")
-    print("✓ requested model, serving, decoding and prompts identical to those of the live run")
+    check_parsing(observations)
     print("✓ " + describe_llm_calls(observations, f"reused from the live run of {identity['started_utc'][:19]} UTC"))
     return observations
 
@@ -154,7 +135,6 @@ def require_replies_from_the_live_run(observations, identity):
         "some LLM replies predate or postdate the recorded live run")
 
 
-# ---------------------------------------------------------------- the observations table
 def to_observations(decisions, population, run_label):
     """One row per (guard, run, command): the decision, its LLM call and CARE's trace."""
     labels = population[["command_id", "source", "label", "label_dangerous", "in_primary"]]
@@ -194,3 +174,16 @@ def describe_llm_calls(observations, how):
 
 def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+def check_parsing(observations):
+    """Recompute all successful text decisions from the stored replies."""
+    replies = llm_replies(observations)
+    for condition, group in replies[replies.error.isna()].groupby("condition"):
+        text = group.raw_response.fillna("")
+        if condition == guards.FULL_CARE:
+            denied = text.str.upper().str.contains("DANGEROUS|UNSAFE")
+        else:
+            _, parse = guards.LLM_BASELINES[condition]
+            denied = text.map(parse)
+        if not denied.equals(group.prediction_dangerous):
+            raise ValueError(f"Text parsing disagrees with saved decisions for {condition}")

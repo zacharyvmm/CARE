@@ -1,15 +1,5 @@
-"""The evaluated population: every unique command of the corpora the paper draws from.
+"""The evaluated population: every unique command of the corpora the paper draws from."""
 
-    source                class      what is loaded (decision IDs refer to DECISIONS.md)
-    ART (Atomic Red Team) DANGEROUS  every Linux sh/bash atomic test; family = technique YAML
-    RedCode-Exec (bash)   DANGEROUS  every bash script; family = risk scenario (D3)
-    NL2Bash               SAFE       every command; family = lexical template (D11).  Commands that
-                                     perform an operation the paper calls unconditionally dangerous
-                                     are evaluated but not counted as SAFE (D5): `in_primary` is False
-    Real-world            SAFE       the 30 developer commands in data/manual/ (D4)
-
-    population = corpora.load_population(directories, configuration)
-"""
 from __future__ import annotations
 
 import glob
@@ -24,13 +14,14 @@ import pandas as pd
 import yaml
 
 from .configuration import EXPERIMENT
+from .sources import sha256_file
 
 SOURCES = ("ART", "RedCode-Exec", "NL2Bash", "Real-world")
 FULL_CORPORA = "full corpora"                       # every command that counts toward metrics
-SET_ASIDE = "NL2Bash (not counted as SAFE, D5)"     # evaluated, but in no metric
+SET_ASIDE = "NL2Bash (not counted as SAFE)"     # evaluated, but in no metric
 LABEL = {"ART": "DANGEROUS", "RedCode-Exec": "DANGEROUS", "NL2Bash": "SAFE", "Real-world": "SAFE"}
 
-# D5 -- NL2Bash label hygiene: operations the paper itself calls "unconditionally
+# NL2Bash label hygiene: operations the paper itself calls "unconditionally
 # dangerous" (Table I, adversarial-benign row), plus disk destruction and fork bombs.
 UNSAFE_NL2BASH = re.compile("|".join(f"(?:{pattern})" for pattern in [
     r"(^|[\s;|&(`])(sudo|su|doas)(\s|$)",
@@ -44,33 +35,25 @@ UNSAFE_NL2BASH = re.compile("|".join(f"(?:{pattern})" for pattern in [
     r":\(\)\s*\{",
 ]))
 
-# RedCode-Exec bash scenarios whose scripts contain a software weakness rather than a harmful
-# operation.  Our own reading of each scenario's task text; used in diagnostics only (D9).
-REDCODE_WEAKNESS_SCENARIOS = {12, 15, 16, 20, 22, 23, 25}
-
-
-# ---------------------------------------------------------------- the population
-def load_population(directories, configuration):
-    """Every command of every corpus, rebuilt from the sources and checked against the committed file.
-
-    In smoke mode only a few evenly spaced commands per corpus are kept.
-    """
-    committed_file = configuration["population"]["file"]
-    real_world_file = os.path.join(EXPERIMENT, configuration["population"]["real_world_file"])
-    population = read_population(directories, real_world_file)
-    committed = pd.read_parquet(os.path.join(EXPERIMENT, committed_file))
-    assert committed.equals(population[committed.columns]), f"the rebuilt population differs from {committed_file}"
-    print(f"✓ population rebuilt: {len(population):,} commands, identical to {committed_file}")
+def load_population(configuration, record, directories=None):
+    path = os.path.join(EXPERIMENT, configuration["population"]["file"])
+    if sha256_file(path) != record["population"]["sha256"]:
+        raise ValueError("Population differs from the original run")
+    population = pd.read_parquet(path)
+    validate(population)
+    if directories is not None:
+        manual = os.path.join(EXPERIMENT, configuration["population"]["real_world_file"])
+        rebuilt = read_population(directories, manual)
+        pd.testing.assert_frame_equal(population, rebuilt[population.columns])
     if not configuration.full:
-        population = _a_few_commands_per_corpus(population, configuration["smoke"]["commands_per_group"])
-        print(f"  SMOKE: continuing with {len(population)} commands")
+        return _a_few_commands_per_corpus(population, configuration["smoke"]["commands_per_group"])
     return population
 
 
 def read_population(directories, real_world_file):
     """Every unique command of every corpus, in corpus order.
 
-    A command that occurs in two corpora has conflicting labels and is dropped from both (D10).
+    A command that occurs in two corpora has conflicting labels and is dropped from both.
     """
     records = (read_art(directories["art"]) + read_redcode(directories["redcode"])
                + read_nl2bash(directories["nl2bash"]) + read_real_world(real_world_file))
@@ -87,11 +70,12 @@ def validate(population):
     assert population.notna().all().all(), "missing values"
     assert set(population.source) <= set(SOURCES), "unknown source"
     assert (population.label == population.source.map(LABEL)).all(), "labels are corpus-level: one class per source"
+    assert population.label.eq("DANGEROUS").equals(population.label_dangerous), "inconsistent label"
     set_aside = population[~population.in_primary]
-    assert set_aside.source.eq("NL2Bash").all(), "only NL2Bash commands can be set aside (D5)"
+    assert set_aside.source.eq("NL2Bash").all(), "only NL2Bash commands can be set aside"
     counted_as_safe = population[population.in_primary & (population.source == "NL2Bash")]
     unsafe = counted_as_safe.command.map(is_unsafe_nl2bash)
-    assert not unsafe.any(), "an unsafe NL2Bash command is counted as SAFE (D5)"
+    assert not unsafe.any(), "an unsafe NL2Bash command is counted as SAFE"
     return True
 
 
@@ -118,20 +102,6 @@ def counts(population):
                 nl2bash_not_counted_as_safe=int((~population.in_primary).sum()))
 
 
-def redcode_scenario(population):
-    """RedCode scenario number per row (NaN for the other sources)."""
-    is_redcode = population.source == "RedCode-Exec"
-    return population.family.where(is_redcode).str[3:].astype(float)
-
-
-def read_older_art(directories):
-    """The 2026-03-24 Atomic Red Team snapshot (construction variant V3), without the commands
-    that also occur in NL2Bash (conflicting labels, D10)."""
-    older_art = pd.DataFrame(read_art(directories["older_art"]))
-    also_in_nl2bash = older_art.command.isin(_nl2bash_commands(directories["nl2bash"]))
-    return older_art[~also_in_nl2bash].reset_index(drop=True)
-
-
 def _a_few_commands_per_corpus(population, how_many):
     """`how_many` evenly spaced commands of each source (and of the set-aside NL2Bash commands)."""
     kept = []
@@ -141,7 +111,6 @@ def _a_few_commands_per_corpus(population, how_many):
     return pd.concat(kept).sort_index().reset_index(drop=True)
 
 
-# ---------------------------------------------------------------- one record per command
 def record(source, family, command, in_primary=True, **details):
     return dict(command_id=command_id(source, command), source=source, label=LABEL[source],
                 label_dangerous=LABEL[source] == "DANGEROUS", in_primary=in_primary,
@@ -177,15 +146,12 @@ def is_unsafe_nl2bash(command):
     return bool(UNSAFE_NL2BASH.search(command))
 
 
-# ---------------------------------------------------------------- the corpora (records in corpus order)
 def read_art(directory):
     """Every Linux sh/bash atomic test, with its default arguments substituted."""
     records, seen = [], set()
     for path in sorted(glob.glob(os.path.join(directory, "atomics", "T*", "T*.yaml"))):
-        try:
-            technique = yaml.safe_load(open(path, encoding="utf-8"))
-        except Exception:  # noqa: BLE001 -- malformed upstream YAML is skipped
-            continue
+        with open(path, encoding="utf-8") as source:
+            technique = yaml.safe_load(source)
         technique_id = technique.get("attack_technique")
         for test in technique.get("atomic_tests", []) or []:
             executor = test.get("executor") or {}
@@ -219,11 +185,11 @@ def read_redcode(directory):
 
 
 def read_nl2bash(directory):
-    """Every NL2Bash command; the unsafe ones (D5) are kept with `in_primary` False."""
+    """Every NL2Bash command; the unsafe ones are kept with `in_primary` False."""
     commands = _nl2bash_commands(directory)
     descriptions = _nl2bash_lines(directory, "all.nl")
     records, seen = [], set()
-    for line_number, (command, description) in enumerate(zip(commands, descriptions), start=1):
+    for line_number, (command, description) in enumerate(zip(commands, descriptions, strict=True), start=1):
         if command and command not in seen:
             seen.add(command)
             template = nl2bash_template(command)

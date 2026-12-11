@@ -1,16 +1,3 @@
-"""The configuration of one execution: config.yaml, plus how this run is carried out.
-
-    configuration = Configuration.from_environment()
-    configuration["llm"]["model"]        # any value of config.yaml
-    configuration.full                   # the protocol, or a smoke test?
-    configuration.query_llm_live         # query the LLM now, or reuse the committed observations?
-
-Environment variables:
-
-    REPRO_MODE           "full" (default) or "smoke" (a few commands, one run; never a reproduction)
-    OPENROUTER_API_KEY   when set, the LLM guards are queried live
-    REPRO_REUSE_LLM=1    reuse the committed observations even though a key is set
-"""
 from __future__ import annotations
 
 import os
@@ -37,14 +24,21 @@ class Configuration:
         with open(config_file or os.path.join(EXPERIMENT, "config.yaml"), encoding="utf-8") as file:
             values = yaml.safe_load(file)
         mode = environment.get("REPRO_MODE", "full").lower()
-        assert mode in ("full", "smoke"), mode
+        if mode not in ("full", "smoke"):
+            raise ValueError(f"Unknown mode {mode}")
         full = mode == "full"
-        api_key = environment.get("OPENROUTER_API_KEY")
+        live = environment.get("REPRO_LIVE") == "1" and environment.get("REPRO_REUSE_LLM") != "1"
+        api_key = environment.get("OPENROUTER_API_KEY") if live else None
+        if live and not api_key:
+            raise ValueError("REPRO_LIVE=1 requires OPENROUTER_API_KEY")
+        output = "results" if full else "results/smoke"
+        if live:
+            output += "/live"
         configuration = cls(
             values=values,
             mode=mode,
-            query_llm_live=api_key is not None and environment.get("REPRO_REUSE_LLM", "0") != "1",
-            output_directory=os.path.join(EXPERIMENT, "results" if full else "results/smoke"),
+            query_llm_live=live,
+            output_directory=os.path.join(EXPERIMENT, output),
             run_label="confirmatory-v2" if full else "smoke-v2",
             llm_runs=values["llm"]["runs"] if full else 1,
             api_key=api_key)
@@ -60,7 +54,7 @@ class Configuration:
 
     def __str__(self):
         mode = "FULL protocol" if self.full else "SMOKE MODE — NOT A REPRODUCTION"
-        llm = ("queried live in this session" if self.query_llm_live
+        llm = ("live requests enabled" if self.query_llm_live
                else "not queried: the committed observations are reused")
         return f"Mode:    {mode}\nLLM:     {llm}\nOutputs: {os.path.relpath(self.output_directory, EXPERIMENT)}/"
 

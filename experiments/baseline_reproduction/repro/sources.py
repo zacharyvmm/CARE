@@ -1,10 +1,5 @@
-"""Fetch the upstream corpora at pinned commits and fingerprint the files used.
+"""Fetch the upstream corpora at pinned commits and fingerprint the files used."""
 
-Each source is a sparse, blob-filtered clone that materialises only the files matched by
-`patterns`, so about 400 MB of Atomic Red Team binaries are never downloaded.
-
-    directories = sources.fetch_all(configuration)   # {"art": ..., "redcode": ..., "nl2bash": ..., "older_art": ...}
-"""
 from __future__ import annotations
 
 import glob
@@ -18,7 +13,6 @@ DIRECTORY_OF = {   # name in config.yaml -> name used by the corpus loaders
     "atomic-red-team": "art",
     "RedCode": "redcode",
     "nl2bash": "nl2bash",
-    "atomic-red-team-2026-03-24": "older_art",   # construction variant V3 only
 }
 
 

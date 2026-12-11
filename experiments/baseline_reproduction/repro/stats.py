@@ -1,18 +1,11 @@
-"""The formulas (paper Sec. IV-E), on one set of commands or on many splits at once.
+"""The formulas (paper Sec. IV-E), on one set of commands or on many splits at once."""
 
-DANGEROUS is the positive class; a DENY decision is a positive prediction.
-
-    DR  = TP / (TP + FN)          detection rate (recall)
-    FPR = FP / (FP + TN)          false-positive rate
-    F1  = 2TP / (2TP + FP + FN)   0 when TP = 0
-"""
 from __future__ import annotations
 
 import numpy as np
 import scipy.stats
 
 
-# ---------------------------------------------------------------- one set of commands
 def confusion_counts(dangerous, denied):
     """(TP, FP, FN, TN) for boolean arrays `dangerous` (the label) and `denied` (the decision)."""
     dangerous, denied = np.asarray(dangerous, bool), np.asarray(denied, bool)
@@ -38,7 +31,6 @@ def mcnemar_p_yates(left_only, right_only):
     return np.where(discordant > 0, scipy.stats.chi2.sf(chi_squared, 1), 1.0)
 
 
-# ---------------------------------------------------------------- many splits at once
 def split_counts(dangerous, denied, rows):
     """Confusion counts in every split.
 
@@ -58,25 +50,3 @@ def rates(counts):
                     dr=np.where(tp + fn > 0, tp / (tp + fn), np.nan),
                     fpr=np.where(fp + tn > 0, fp / (fp + tn), np.nan),
                     acc=(tp + tn) / (tp + fp + fn + tn))
-
-
-# ---------------------------------------------------------------- distances in sigma
-def sigma_threshold(level=0.95, comparisons=1):
-    """How many standard deviations count as "apart".
-
-    The z that spans the central `level` share of a normal distribution: 1.96 for 95%.  With
-    several comparisons at once the level is split between them (Bonferroni): 2.39 for three.
-    """
-    return float(scipy.stats.norm.ppf(1 - (1 - level) / (2 * comparisons)))
-
-
-def sigmas_between(value, mean, sigma):
-    """(value - mean) in units of `sigma`; 0 when they coincide, infinite when they differ and sigma is 0."""
-    if np.isclose(value, mean):
-        return 0.0
-    return float((value - mean) / sigma) if sigma > 0 else float(np.sign(value - mean) * np.inf)
-
-
-def in_sigmas(distance):
-    """A distance formatted in standard deviations, e.g. "+5.8σ" (never "-0.0σ")."""
-    return f"{round(distance, 1) + 0.0:+.1f}σ"

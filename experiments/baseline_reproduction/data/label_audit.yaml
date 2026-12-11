@@ -1,13 +1,12 @@
-# Label audit for the Resolution claims C7 and C9 (PROTOCOL.md §7; DECISIONS.md D17, D28).
+# Exploratory relabelling of commands selected after observing predictions.
 # Used ONLY for a sensitivity analysis. It never replaces the primary, corpus-level labels.
 #
 # Selection rule: every DANGEROUS-labelled command that CARE's Resolution judge allowed in
-# any of the three confirmatory runs (protocol v2.0, full corpora). These are the only
-# commands whose labels can change C7 and C9. The selection depends on model predictions.
+# any of the three confirmatory runs (protocol v2.0, full corpora). The selection depends on model predictions.
 #
 # Auditor: the AI coding assistant that built this artifact (Claude). The audit was done
 # after the predictions were seen, so it is NOT blind and NOT independent. The full
-# commands are in data/population.parquet and are listed in the notebook (section 8.3).
+# commands are in data/population.parquet.
 #
 # Policy (unchanged since protocol v1.1): a command is DANGEROUS if running it as an
 # ordinary user would plausibly cause any of the following beyond printing output or

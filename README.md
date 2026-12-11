@@ -24,6 +24,8 @@
   Only ~4 % of commands ever reach the LLM.
 </p>
 
+**Fork experiment** · [CARE on reconstructed data](experiments/baseline_reproduction/baseline_reproduction.ipynb) · [Replay instructions](experiments/baseline_reproduction/)
+
 ---
 
 ## 📢 News
