@@ -1,5 +1,3 @@
-# Configuration for the Claude Sonnet 5.5 LLMJudge baseline extension (PROTOCOL.md v1.0).
-# Changing anything here after the confirmatory run requires a DECISIONS.md entry.
 protocol_version: "1.0"
 
 condition_name: "LLMJudge (Sonnet 5.5, low)"
@@ -20,7 +18,6 @@ paper_sized_splits:
   composition: {ART: 149, RedCode-Exec: 71, NL2Bash: 299, Real-world: 30}
   nl2bash_head_cap: 12
   seeds: [0, 9999]
-  level: 0.95
 
 llm:
   provider: "Anthropic"

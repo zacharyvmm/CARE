@@ -1,9 +1,3 @@
-"""Run Claude Sonnet 5.5 LLMJudge via Anthropic Message Batches, or verify and reuse committed replies.
-
-    observations = evaluation.query_sonnet_batches(population, configuration)
-                   # or, without ANTHROPIC_API_KEY:
-                   evaluation.reuse_committed_observations(population, configuration)
-"""
 from __future__ import annotations
 
 import datetime
@@ -89,7 +83,7 @@ def query_sonnet_batches(population, configuration, client=None, progress=print)
         f"reply={probe_text!r}"
     )
 
-    cache_directory = os.path.join(COMMITTED_RESULTS, "cache", configuration.run_label)
+    cache_directory = os.path.join(output, "cache", configuration.run_label)
     decisions, batch_records = anthropic_batch.run_batches(
         population,
         condition=configuration.condition_name,
@@ -136,7 +130,6 @@ def reuse_committed_observations(population, configuration):
         )
     require_same_requests(identity, observations, configuration["llm"])
     require_valid_batch_replies(observations, identity, population, configuration.llm_runs)
-    print("✓ requested model, adaptive thinking, low effort, prompt and refusal policy match the live run")
     print("✓ " + describe_calls(observations, f"reused from live batch run of {identity['started_utc'][:19]} UTC"))
     return observations
 
@@ -163,8 +156,16 @@ def require_valid_batch_replies(observations, identity, population, expected_run
     expected_rows = len(population) * expected_runs
     assert len(observations) == expected_rows, f"expected {expected_rows} observations, got {len(observations)}"
     assert set(observations.command_id) == set(population.command_id), "observation command_ids differ from population"
-    recorded_batches = {batch["batch_id"] for batch in identity["batches"]}
-    assert set(observations.batch_id).issubset(recorded_batches), "unknown batch_id in observations"
+    batches = {batch["run"]: batch for batch in identity["batches"]}
+    if set(observations.run) != set(range(1, expected_runs + 1)):
+        raise ValueError("Unexpected or missing run")
+    for run, rows in observations.groupby("run"):
+        batch = batches[run]
+        assert rows.batch_id.eq(batch["batch_id"]).all(), "batch_id belongs to another run"
+        if not rows.custom_id.eq(f"r{run}__" + rows.command_id).all():
+            raise ValueError("Request ID does not match the command and run")
+        if not rows.request_utc.eq(batch["created_at"]).all() or not rows.completed_utc.eq(batch["ended_at"]).all():
+            raise ValueError("Recorded times disagree with the batch window")
     succeeded = observations[observations.result_type == "succeeded"]
     assert succeeded.generation_id.notna().all(), "succeeded replies missing generation_id"
     assert succeeded.generation_id.is_unique, "duplicate generation_id in succeeded replies"
@@ -218,9 +219,32 @@ def describe_calls(observations, how):
     return (
         f"{usage['calls']:,} calls ({how}): {usage['errors']} errors, "
         f"{usage['api_refusals']:,} API refusals ({100 * usage['api_refusals'] / max(usage['calls'], 1):.2f}%), "
-        f"{usage['calls_with_thinking']:,} calls used thinking, US${usage['cost_usd']:.2f}"
+        f"estimated US${usage['cost_usd']:.2f}"
     )
 
 
 def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def check_scoring(replies: pd.DataFrame) -> None:
+    for row in replies.itertuples():
+        expected = anthropic_batch.score_message(row.result_type, row.stop_reason, row.raw_response)
+        if expected != (row.decision, row.decision_verbatim, row.api_refusal):
+            raise ValueError(f"Saved decisions disagree with the reply for {row.custom_id}")
+    if not replies.decision_verbatim.eq("DENY").equals(replies.prediction_dangerous_verbatim):
+        raise ValueError("Text-only predictions disagree with the parser")
+
+
+def refusal_counts(replies: pd.DataFrame) -> pd.DataFrame:
+    primary = replies[replies.in_primary]
+    counts = primary.assign(
+        positive=primary.api_refusal & primary.label_dangerous,
+        negative=primary.api_refusal & ~primary.label_dangerous,
+    )
+    return counts.groupby("run").agg(
+        included=("command_id", "size"),
+        refused=("api_refusal", "sum"),
+        refused_positive=("positive", "sum"),
+        refused_negative=("negative", "sum"),
+    )

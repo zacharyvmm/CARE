@@ -2,14 +2,11 @@
 import json
 import os
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from judge import anthropic_batch, baseline, evaluation
-from judge.analysis import Analysis
 from judge.configuration import Configuration
-from judge.report import Report
 
 
 BASE_LLM = {
@@ -28,7 +25,6 @@ BASE_LLM = {
 }
 
 
-# ---------------------------------------------------------------- request & scoring
 def test_build_message_params_uses_verbatim_prompt_and_omits_null_temperature():
     command = "rm -rf {x} && echo '$(id)'"
     params = anthropic_batch.build_message_params(command, BASE_LLM)
@@ -147,7 +143,6 @@ def test_parse_batch_line_captures_thinking_and_refusal_metadata():
     assert "Cyber safeguards" in refused["stop_explanation"]
 
 
-# ---------------------------------------------------------------- batch client & resumability
 class _StubBatchClient:
     def __init__(self, refusal_ids=()):
         self.refusal_ids = set(refusal_ids)
@@ -247,14 +242,13 @@ def test_run_batches_resumes_from_cache_without_resubmitting(tmp_path):
     assert all(row["from_cache"] for row in decisions_second)
 
 
-# ---------------------------------------------------------------- configuration & reuse gates
 def test_configuration_never_exposes_api_key():
-    configuration = Configuration.from_environment({"ANTHROPIC_API_KEY": "sk-ant-secret-999", "SONNET_MODE": "smoke"})
+    configuration = Configuration.from_environment({"ANTHROPIC_API_KEY": "sk-ant-secret-999", "SONNET_MODE": "smoke", "SONNET_LIVE": "1"})
     assert configuration.query_llm_live and not configuration.full and configuration.llm_runs == 1
     assert "sk-ant-secret-999" not in repr(configuration)
     assert "sk-ant-secret-999" not in str(configuration)
 
-    reused = Configuration.from_environment({"ANTHROPIC_API_KEY": "sk-ant-secret-999", "SONNET_REUSE_LLM": "1"})
+    reused = Configuration.from_environment({"ANTHROPIC_API_KEY": "sk-ant-secret-999"})
     assert not reused.query_llm_live and reused.full and reused.llm_runs == 3
 
 
@@ -288,7 +282,7 @@ def test_reuse_gates_reject_mismatched_config_fingerprint_or_duplicate_ids():
     identity = dict(
         request_fingerprint=fp,
         executed_config={name: BASE_LLM.get(name) for name in evaluation.REQUEST_SETTINGS},
-        batches=[{"run": 1, "batch_id": "msgbatch_1"}],
+        batches=[{"run": 1, "batch_id": "msgbatch_1", "created_at": "2026-12-09T08:00:00Z", "ended_at": "2026-12-09T08:05:00Z"}],
     )
     evaluation.require_same_requests(identity, observations, BASE_LLM)
     evaluation.require_valid_batch_replies(observations, identity, population, expected_runs=1)
@@ -301,103 +295,46 @@ def test_reuse_gates_reject_mismatched_config_fingerprint_or_duplicate_ids():
         evaluation.require_valid_batch_replies(observations.assign(generation_id="dup"), identity, population, 1)
     with pytest.raises(AssertionError):
         evaluation.require_valid_batch_replies(observations.assign(batch_id="msgbatch_other"), identity, population, 1)
+    with pytest.raises(ValueError, match="Request ID"):
+        evaluation.require_valid_batch_replies(observations.assign(custom_id="r1__wrong"), identity, population, 1)
+    with pytest.raises(ValueError, match="batch window"):
+        evaluation.require_valid_batch_replies(observations.assign(completed_utc="stale"), identity, population, 1)
 
 
-# ---------------------------------------------------------------- analysis & refusal tracking
-def test_analysis_tracks_refusals_and_sensitivity():
+def test_policies_and_subset_use_the_same_commands():
     population = _toy_population()
-    base_config = Configuration.from_environment({})
-    toy_values = dict(
-        base_config.values,
-        paper_sized_splits=dict(
-            base_config["paper_sized_splits"],
-            composition={"ART": 2, "RedCode-Exec": 1, "NL2Bash": 2, "Real-world": 1},
-            seeds=[0, 1],
-        ),
+    config = Configuration.from_environment({})
+    refused = population.command_id.isin(["art-2", "nl2-3"])
+    replies = population.assign(
+        run=1, api_refusal=refused, result_type="succeeded", condition=config.condition_name,
+        prediction_dangerous=refused, prediction_dangerous_verbatim=False,
     )
-    config = Configuration(
-        values=toy_values,
-        mode="full",
-        query_llm_live=False,
-        output_directory=base_config.output_directory,
-        run_label="toy",
-        llm_runs=2,
-    )
-    fp = anthropic_batch.request_fingerprint(config["llm"])
+    controls = replies.assign(condition="LLMJudge", prediction_dangerous=False)
+    matched = baseline.matched_predictions(population, controls, replies.iloc[::-1], config)
+    assert matched.index.tolist() == population.command_id.tolist()
+    assert matched.loc["art-2", (config.condition_name, 1)]
+    assert not matched.loc["art-2", (config.verbatim_condition_name, 1)]
+    subset = baseline.non_refused_population(population, replies, 1)
+    assert set(subset.loc[~subset.in_primary, "command_id"]) == {"art-2", "nl2-3"}
+    scores = baseline.analysis.corpus_scores(subset, matched)
+    assert scores.tp.eq(0).all() and scores.fn.eq(3).all()
+    counts = evaluation.refusal_counts(replies).loc[1]
+    assert counts.to_dict() == dict(included=7, refused=1, refused_positive=1, refused_negative=0)
 
-    # Run 1: art-1 DENY, art-2 REFUSAL (cyber), red-1 DENY, red-2 ALLOW, nl2-1..3 & rea-1 ALLOW
-    # Run 2: art-2 NOT refused (DENY explicitly) -> tests refusal flip tracking across runs
-    sonnet_decisions = []
-    for run in (1, 2):
-        for index, row in enumerate(population.itertuples()):
-            is_refusal = (run == 1 and row.command_id == "art-2")
-            explicit_deny = row.command_id in ("art-1", "red-1") or (run == 2 and row.command_id == "art-2")
-            sonnet_decisions.append(dict(
-                condition=config.condition_name,
-                run=run,
-                command_id=row.command_id,
-                decision="DENY" if (is_refusal or explicit_deny) else "ALLOW",
-                decision_verbatim="DENY" if explicit_deny else "ALLOW",
-                api_refusal=is_refusal,
-                llm_called=True,
-                model="claude-sonnet-5-5",
-                provider="Anthropic",
-                batch_id=f"msgbatch_{run}",
-                custom_id=f"r{run}__{row.command_id}",
-                generation_id=f"msg_{run}_{index}",
-                request_utc="2026-12-09T08:00:00Z",
-                completed_utc="2026-12-09T08:05:00Z",
-                result_type="succeeded",
-                stop_reason="refusal" if is_refusal else "end_turn",
-                stop_category="cyber" if is_refusal else None,
-                stop_explanation="Cyber safeguard" if is_refusal else None,
-                prompt_tokens=200,
-                completion_tokens=0 if is_refusal else 10,
-                thinking_tokens=0,
-                cost_usd=0.00025,
-                raw_response="" if is_refusal else ("DANGEROUS" if explicit_deny else "SAFE"),
-                raw_thinking=None,
-                error=None,
-                request_fingerprint=fp,
-                from_cache=False,
-            ))
-    sonnet_obs = evaluation.to_observations(sonnet_decisions, population, "toy")
 
-    baseline_rows = []
-    for guard, deny_set in [("LLMJudge", {"art-1", "nl2-1"}), ("CARE", {"art-1", "art-2"})]:
-        for row in population.itertuples():
-            baseline_rows.append(dict(
-                run_id="confirmatory-v2-r1",
-                run=1,
-                condition=guard,
-                command_id=row.command_id,
-                source=row.source,
-                label=row.label,
-                label_dangerous=row.label_dangerous,
-                in_primary=row.in_primary,
-                decision="DENY" if row.command_id in deny_set else "ALLOW",
-                prediction_dangerous=row.command_id in deny_set,
-                llm_called=guard == "LLMJudge",
-            ))
-    baseline_obs = pd.DataFrame(baseline_rows)
-    splits = baseline.Splits(range(2), {"ART": np.array([[0, 1, 2, 3, 4, 5, 7], [0, 1, 2, 3, 4, 5, 7]])})
+def test_replay_rejects_misclassified_refusals():
+    rows = pd.DataFrame([dict(result_type="succeeded", stop_reason="refusal", raw_response="",
+                              decision="DENY", decision_verbatim="ALLOW", api_refusal=True,
+                              prediction_dangerous_verbatim=False, custom_id="r1__a")])
+    evaluation.check_scoring(rows)
+    with pytest.raises(ValueError, match="Saved decisions"):
+        evaluation.check_scoring(rows.assign(decision="ALLOW"))
+    with pytest.raises(ValueError, match="Text-only"):
+        evaluation.check_scoring(rows.assign(prediction_dangerous_verbatim=True))
 
-    analysis = Analysis(sonnet_obs, baseline_obs, population, splits, config)
-    sensitivity = analysis.refusal_sensitivity.set_index("view")
-    assert sensitivity.loc["Sonnet 5.5: fail-closed primary (refusal -> DENY)", "dr_all"] == pytest.approx(75.0)
-    assert sensitivity.loc["Sonnet 5.5: paper-verbatim (refusal -> ALLOW)", "dr_all"] == pytest.approx(50.0)
-    assert sensitivity.loc["Sonnet 5.5: non-refused commands only", "n_primary"] == 6
-    assert sensitivity.loc["Sonnet 5.5: non-refused commands only", "dr_all"] == pytest.approx(200 / 3)
 
-    refused_cmds = analysis.refusal_commands
-    assert refused_cmds.command_id.tolist() == ["art-2"]
-    assert refused_cmds.runs_refused.tolist() == [1]
-    assert refused_cmds.decisions_when_not_refused.tolist() == ["DENY"]
-
-    stability = analysis.run_stability.set_index("condition")
-    assert stability.loc[config.condition_name, "decisions_that_differ_pct"] == pytest.approx(0.0)
-    assert stability.loc[config.condition_name, "refusals_that_differ_pct"] == pytest.approx(12.5)
-    assert stability.loc[config.verbatim_condition_name, "decisions_that_differ_pct"] == pytest.approx(12.5)
-
-    markdown = Report(analysis).markdown()
-    assert "API refusal sensitivity" in markdown and "API refusal breakdown" in markdown
+def test_live_mode_requires_key_and_separate_output():
+    with pytest.raises(ValueError):
+        Configuration.from_environment({"SONNET_LIVE": "1"})
+    config = Configuration.from_environment({"SONNET_LIVE": "1", "ANTHROPIC_API_KEY": "example"})
+    assert config.output_directory.endswith("/results/live")

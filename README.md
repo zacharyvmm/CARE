@@ -24,7 +24,7 @@
   Only ~4 % of commands ever reach the LLM.
 </p>
 
-**Fork experiment** · [CARE on reconstructed data](experiments/baseline_reproduction/baseline_reproduction.ipynb) · [Replay instructions](experiments/baseline_reproduction/)
+**Fork experiments** · [CARE on reconstructed data](experiments/baseline_reproduction/baseline_reproduction.ipynb) · [Replay instructions](experiments/baseline_reproduction/) · [Sonnet refusal analysis](experiments/sonnet_llm_judge/sonnet_llm_judge.ipynb)
 
 ---
 
