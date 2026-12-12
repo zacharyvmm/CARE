@@ -1,3 +1,11 @@
+# CARE evaluation artifact
+
+[Reconstructed Table II](experiments/baseline_reproduction/baseline_reproduction.ipynb) · [Replay and evaluate a new method](experiments/baseline_reproduction/)
+
+The authors’ test items were unavailable. This fork reports a partial reproduction on reconstructed data. See the [upstream project](https://github.com/prisma-research/CARE) for the original results.
+
+---
+
 <p align="center">
   <img src="docs/assets/care-logo.svg" alt="CARE" width="420">
 </p>
