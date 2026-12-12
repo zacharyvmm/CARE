@@ -130,7 +130,7 @@ def reuse_committed_observations(population, configuration):
         )
     require_same_requests(identity, observations, configuration["llm"])
     require_valid_batch_replies(observations, identity, population, configuration.llm_runs)
-    print("✓ " + describe_calls(observations, f"reused from live batch run of {identity['started_utc'][:19]} UTC"))
+    print(f"Replayed {len(observations):,} saved calls with {observations.error.notna().sum()} errors.")
     return observations
 
 

@@ -1,22 +1,12 @@
 """Share command IDs, labels, sampling and scoring with the companion notebook."""
 
-import sys
-from pathlib import Path
-
-import numpy as np
 import pandas as pd
 
-from .configuration import EXPERIMENT
-
-# Both notebooks run from their own directory without installing an experiment package.
-BASELINE = Path(EXPERIMENT).parent / "baseline_reproduction"
-if str(BASELINE) not in sys.path:
-    sys.path.insert(0, str(BASELINE))
-
-from repro import analysis, corpora, guards, provenance, sources  # noqa: E402
+from .configuration import Configuration
+from repro import analysis, corpora, guards, provenance, sources
 
 
-def load_population(config):
+def load_population(config: Configuration):
     path = config.resolve_path(config["baseline"]["population_file"])
     if sources.sha256_file(path) != config["baseline"]["population_sha256"]:
         raise ValueError("Baseline population changed")
@@ -24,10 +14,7 @@ def load_population(config):
     corpora.validate(population)
     if config.full:
         return population
-    groups = population.groupby(["source", "in_primary"], sort=False)
-    per_group = config["smoke"]["commands_per_group"]
-    kept = [group.iloc[np.linspace(0, len(group) - 1, per_group).astype(int)] for _, group in groups]
-    return pd.concat(kept).sort_index().reset_index(drop=True)
+    return corpora.smoke_sample(population, config["smoke"]["commands_per_group"])
 
 
 def load_baseline_observations(population, config):
@@ -35,10 +22,9 @@ def load_baseline_observations(population, config):
     if sources.sha256_file(path) != config["baseline"]["observations_sha256"]:
         raise ValueError("Baseline observations changed")
     controls = pd.read_parquet(path)
-    runs = {**dict.fromkeys(guards.STATIC_GUARDS, 1), **dict.fromkeys(guards.LLM_GUARDS, 3)}
+    runs = provenance.baseline_runs(3 if config.full else 1)
     if not config.full:
         controls = controls[controls.command_id.isin(population.command_id) & controls.run.eq(1)]
-        runs = dict.fromkeys(runs, 1)
     provenance.check_observations(population, controls, runs)
     return controls[controls.condition != "NoGuard"]
 

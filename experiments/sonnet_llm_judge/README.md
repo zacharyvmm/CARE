@@ -8,7 +8,7 @@ From the repository root with the environment activated, run
 
 ```bash
 cd experiments/sonnet_llm_judge
-jupyter nbconvert --execute --to notebook --inplace sonnet_llm_judge.ipynb
+jupyter nbconvert --execute --to notebook --inplace --ExecutePreprocessor.record_timing=False sonnet_llm_judge.ipynb
 ```
 
 Replay works offline. The [observations](results/observations.parquet) contain refusal flags and batch IDs.

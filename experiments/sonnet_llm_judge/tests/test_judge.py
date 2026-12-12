@@ -338,3 +338,21 @@ def test_live_mode_requires_key_and_separate_output():
         Configuration.from_environment({"SONNET_LIVE": "1"})
     config = Configuration.from_environment({"SONNET_LIVE": "1", "ANTHROPIC_API_KEY": "example"})
     assert config.output_directory.endswith("/results/live")
+
+
+def test_first_table_matches_saved_scores():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    notebook = json.loads((root / "sonnet_llm_judge.ipynb").read_text())
+    abstract = "".join(notebook["cells"][0]["source"])
+    scores = pd.read_csv(root / "results/metrics.csv").set_index(["condition", "run"])
+    config = Configuration.from_environment({})
+    labels = {
+        config.condition_name: "Sonnet, deny on refusal",
+        config.verbatim_condition_name: "Sonnet, text only",
+        "LLMJudge": "Qwen LLMJudge",
+        "CARE": "CARE",
+    }
+    for name, label in labels.items():
+        row = scores.loc[(name, 1)]
+        assert f"| {label} | {row.draw_f1:.2f} | {row.draw_dr:.2f} | {row.draw_fpr:.2f} |" in abstract
