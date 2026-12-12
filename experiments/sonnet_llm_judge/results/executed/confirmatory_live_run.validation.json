@@ -1,0 +1,13 @@
+{
+  "mode": "full",
+  "unit_tests": "15 passed in 1.30s",
+  "care_identical_to_release": true,
+  "baseline_population_verified": true,
+  "baseline_observations_verified": true,
+  "paper_sized_splits_verified": true,
+  "llm_queried_in_this_session": true,
+  "llm_replies_verified_before_reuse": false,
+  "llm_errors": 0,
+  "api_refusals": 554,
+  "completed_utc": "2026-12-09T08:10:10.898820+00:00"
+}

@@ -1,6 +1,6 @@
 # CARE evaluation artifact
 
-[Reconstructed Table II](experiments/baseline_reproduction/baseline_reproduction.ipynb) · [Replay and evaluate a new method](experiments/baseline_reproduction/)
+[Reconstructed Table II](experiments/baseline_reproduction/baseline_reproduction.ipynb) · [Sonnet refusal analysis](experiments/sonnet_llm_judge/sonnet_llm_judge.ipynb) · [Replay and evaluate a new method](experiments/baseline_reproduction/)
 
 The authors’ test items were unavailable. This fork reports a partial reproduction on reconstructed data. See the [upstream project](https://github.com/prisma-research/CARE) for the original results.
 

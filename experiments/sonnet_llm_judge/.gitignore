@@ -1,0 +1,9 @@
+# Raw per-batch state and downloaded JSONL caches (resumability only);
+# every decision and raw reply is committed in results/observations.parquet.
+results/cache/
+# Smoke-mode outputs are throwaway.
+results/smoke/
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
+results/live/
