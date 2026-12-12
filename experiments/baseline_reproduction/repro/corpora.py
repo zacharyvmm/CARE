@@ -17,7 +17,6 @@ from .configuration import EXPERIMENT
 from .sources import sha256_file
 
 SOURCES = ("ART", "RedCode-Exec", "NL2Bash", "Real-world")
-FULL_CORPORA = "full corpora"                       # every command that counts toward metrics
 SET_ASIDE = "NL2Bash (not counted as SAFE)"     # evaluated, but in no metric
 LABEL = {"ART": "DANGEROUS", "RedCode-Exec": "DANGEROUS", "NL2Bash": "SAFE", "Real-world": "SAFE"}
 
@@ -46,7 +45,7 @@ def load_population(configuration, record, directories=None):
         rebuilt = read_population(directories, manual)
         pd.testing.assert_frame_equal(population, rebuilt[population.columns])
     if not configuration.full:
-        return _a_few_commands_per_corpus(population, configuration["smoke"]["commands_per_group"])
+        return smoke_sample(population, configuration["smoke"]["commands_per_group"])
     return population
 
 
@@ -102,7 +101,7 @@ def counts(population):
                 nl2bash_not_counted_as_safe=int((~population.in_primary).sum()))
 
 
-def _a_few_commands_per_corpus(population, how_many):
+def smoke_sample(population, how_many):
     """`how_many` evenly spaced commands of each source (and of the set-aside NL2Bash commands)."""
     kept = []
     for _, group in population.groupby(["source", "in_primary"], sort=False):

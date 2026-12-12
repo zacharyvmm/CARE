@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 import yaml
 
 EXPERIMENT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # experiments/baseline_reproduction
-REPOSITORY = os.path.dirname(os.path.dirname(EXPERIMENT))
 
 
 @dataclass(frozen=True)
@@ -19,18 +18,23 @@ class Configuration:
     llm_runs: int            # runs per LLM guard
     api_key: str | None = field(default=None, repr=False)   # never printed or written
 
+    directory = EXPERIMENT
+    prefix = "REPRO"
+    credential = "OPENROUTER_API_KEY"
+    labels = {"full": "confirmatory-v2", "smoke": "smoke-v2"}
+
     @classmethod
     def from_environment(cls, environment=os.environ, config_file=None):
-        with open(config_file or os.path.join(EXPERIMENT, "config.yaml"), encoding="utf-8") as file:
+        with open(config_file or os.path.join(cls.directory, "config.yaml"), encoding="utf-8") as file:
             values = yaml.safe_load(file)
-        mode = environment.get("REPRO_MODE", "full").lower()
+        mode = environment.get(f"{cls.prefix}_MODE", "full").lower()
         if mode not in ("full", "smoke"):
             raise ValueError(f"Unknown mode {mode}")
         full = mode == "full"
-        live = environment.get("REPRO_LIVE") == "1" and environment.get("REPRO_REUSE_LLM") != "1"
-        api_key = environment.get("OPENROUTER_API_KEY") if live else None
+        live = environment.get(f"{cls.prefix}_LIVE") == "1" and environment.get(f"{cls.prefix}_REUSE_LLM") != "1"
+        api_key = environment.get(cls.credential) if live else None
         if live and not api_key:
-            raise ValueError("REPRO_LIVE=1 requires OPENROUTER_API_KEY")
+            raise ValueError(f"{cls.prefix}_LIVE=1 requires {cls.credential}")
         output = "results" if full else "results/smoke"
         if live:
             output += "/live"
@@ -38,9 +42,9 @@ class Configuration:
             values=values,
             mode=mode,
             query_llm_live=live,
-            output_directory=os.path.join(EXPERIMENT, output),
-            run_label="confirmatory-v2" if full else "smoke-v2",
-            llm_runs=values["llm"]["runs"] if full else 1,
+            output_directory=os.path.join(cls.directory, output),
+            run_label=cls.labels[mode],
+            llm_runs=values["llm"]["runs"] if full else values["smoke"].get("runs", 1),
             api_key=api_key)
         os.makedirs(configuration.output_directory, exist_ok=True)
         return configuration
@@ -53,10 +57,14 @@ class Configuration:
         return self.mode == "full"
 
     def __str__(self):
-        mode = "FULL protocol" if self.full else "SMOKE MODE — NOT A REPRODUCTION"
-        llm = ("live requests enabled" if self.query_llm_live
-               else "not queried: the committed observations are reused")
-        return f"Mode:    {mode}\nLLM:     {llm}\nOutputs: {os.path.relpath(self.output_directory, EXPERIMENT)}/"
+        if not self.full:
+            return "Smoke test on a subset. Exclude these results from comparisons."
+        if self.query_llm_live:
+            return "Live collection enabled. Outputs are separate from the original observations."
+        return "Offline replay of the recorded runs."
+
+    def resolve_path(self, relative_path):
+        return os.path.normpath(os.path.join(self.directory, relative_path))
 
     def label_audit(self):
         """command_id -> audited label, from data/label_audit.yaml (sensitivity analysis only)."""

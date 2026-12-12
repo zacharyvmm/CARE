@@ -35,7 +35,6 @@ def run_static_guards(population):
     decisions = guards.run_static_guards(population)
     if _what_was_decided(decisions) != _what_was_decided(guards.run_static_guards(population)):
         raise ValueError("Static decisions changed between passes")
-    print(f"✓ static guards: {len(decisions):,} decisions, identical across two passes")
     return decisions
 
 
@@ -66,7 +65,7 @@ def query_llm_guards(population, static_decisions, configuration):
         request_fingerprints={guard: guards.request_fingerprint(llm, guard) for guard in guards.LLM_GUARDS})
     with open(os.path.join(output, "llm_request_identity.json"), "w") as file:
         json.dump(identity, file, indent=2)
-    print("✓ " + describe_llm_calls(observations, "queried live in this session"))
+    print(describe_llm_calls(observations, "queried live in this session"))
     return observations
 
 
@@ -97,7 +96,7 @@ def reuse_committed_observations(population, static_decisions, configuration):
     require_replies_from_the_live_run(observations, identity)
 
     check_parsing(observations)
-    print("✓ " + describe_llm_calls(observations, f"reused from the live run of {identity['started_utc'][:19]} UTC"))
+    print(f"Replayed {len(llm_replies(observations)):,} saved calls. Static decisions matched both passes.")
     return observations
 
 

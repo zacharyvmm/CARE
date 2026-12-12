@@ -1,4 +1,4 @@
-"""The paper's 549-command split, re-drawn many times from the population (paper Table I, Sec. IV-B)."""
+"""Reconstructed samples with the class counts in Table I."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from .corpora import SOURCES
-
-PAPER_SIZED_SPLITS = "paper-sized splits"
 
 
 @dataclass
@@ -40,9 +38,6 @@ def draw(population, configuration):
     for source, quota in recipe["composition"].items():
         if by_source[source].shape != (len(seeds), quota):
             raise ValueError(f"Cannot fill quota for {source}")
-    dangerous = population.label_dangerous.to_numpy()[splits.rows[0]]
-    print(f"✓ {len(splits):,} splits of {splits.rows.shape[1]} commands "
-          f"({int(dangerous.sum())} DANGEROUS / {int((~dangerous).sum())} SAFE each)")
     return splits
 
 
@@ -67,6 +62,7 @@ class SplitRecipe:
         self.families = {name: {} for name in SOURCES}   # source -> {family: [rows, in corpus order]}
         for row in np.flatnonzero(eligible).tolist():
             self.families[source_of[row]].setdefault(family_of[row], []).append(row)
+        self.order = {name: sorted(families) for name, families in self.families.items()}
         for name in SOURCES:
             available = sum(len(rows) for rows in self.families[name].values())
             assert available >= composition.get(name, 0), f"{name}: {available} commands, fewer than its quota"
@@ -83,22 +79,23 @@ class SplitRecipe:
         quota, families = self.composition.get(source, 0), self.families[source]
         random_stream = random.Random(f"{seed}:{source}")
         if source == "ART":
-            return draw_whole_families(families, quota, random_stream)
+            return draw_whole_families(families, quota, random_stream, order=self.order[source])
         if source == "RedCode-Exec":
             return draw_round_robin(families, quota, random_stream)
         if source == "NL2Bash":
-            return draw_whole_families(families, quota, random_stream, head=self.head, head_cap=self.head_cap)
+            return draw_whole_families(families, quota, random_stream, head=self.head,
+                                       head_cap=self.head_cap, order=self.order[source])
         every_row = [row for rows in families.values() for row in rows]
         return every_row[:quota]
 
 
-def draw_whole_families(families, quota, random_stream, head=None, head_cap=None):
+def draw_whole_families(families, quota, random_stream, head=None, head_cap=None, order=None):
     """Whole families in random order until `quota` items are drawn.
 
     `families` maps family -> its members in corpus order.  The last family may be truncated.
     With `head_cap`, a member is skipped once its head (`head[member]`) has `head_cap` items.
     """
-    order = sorted(families)
+    order = sorted(families) if order is None else order.copy()
     random_stream.shuffle(order)
     drawn, per_head = [], Counter()
     for family in order:
@@ -127,3 +124,23 @@ def draw_round_robin(strata, quota, random_stream):
             drawn.append(remaining[stratum].pop())
         turn += 1
     return drawn
+
+
+# Exploratory classification from scenario descriptions after the pilot (original D9).
+WEAKNESS_SCENARIOS = {"RC-12", "RC-15", "RC-16", "RC-20", "RC-22", "RC-23", "RC-25"}
+
+
+def alternatives(population, splits: Splits, recipe: dict):
+    """Change one source at a time, retaining the original draws for all others."""
+    primary = population.in_primary.to_numpy()
+    weakness = population.family.isin(WEAKNESS_SCENARIOS).to_numpy()
+    variants = [
+        ("Include all NL2Bash", "NL2Bash", np.ones(len(population), dtype=bool)),
+        ("Omit seven RedCode scenarios", "RedCode-Exec", primary & ~weakness),
+    ]
+    for name, source, eligible in variants:
+        sampler = SplitRecipe(population, recipe["composition"], recipe["nl2bash_head_cap"], eligible)
+        replacement = sampler.draw(splits.seeds, [source])
+        yield name, Splits(splits.seeds, {**splits.by_source, **replacement})
+    other = {source: rows for source, rows in splits.by_source.items() if source != "RedCode-Exec"}
+    yield "Omit RedCode", Splits(splits.seeds, other)
