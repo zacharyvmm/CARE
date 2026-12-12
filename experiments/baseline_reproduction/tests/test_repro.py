@@ -368,3 +368,60 @@ def test_replay_rejects_a_changed_response(toy):
     replies = rows.assign(condition="LLMJudge", llm_called=True, error=None, raw_response="SAFE")
     with pytest.raises(ValueError, match="parsing"):
         evaluation.check_parsing(replies)
+
+
+def test_variants_only_change_the_intended_draw(population, recipe):
+    sampler, settings = recipe
+    seeds = range(4)
+    primary = Splits(seeds, sampler.draw(seeds))
+    with_all, fewer, without = [draw for _, draw in paper_sized_splits.alternatives(population, primary, settings)]
+    assert with_all.rows.shape == fewer.rows.shape == (4, 549)
+    assert without.rows.shape == (4, 478)
+    for source, original in primary.by_source.items():
+        if source != "NL2Bash":
+            np.testing.assert_array_equal(with_all.by_source[source], original)
+        if source != "RedCode-Exec":
+            np.testing.assert_array_equal(fewer.by_source[source], original)
+            np.testing.assert_array_equal(without.by_source[source], original)
+    kept = population.iloc[fewer.by_source["RedCode-Exec"].ravel()]
+    assert set(kept.family).isdisjoint(paper_sized_splits.WEAKNESS_SCENARIOS)
+    assert not population.iloc[with_all.rows.ravel()].in_primary.all()
+
+
+def test_frozen_draw_rejects_reordering():
+    import hashlib
+    rows = np.array([[0, 1, 2]], dtype="<i8")
+    record = {"paper_sized_splits": {"sha256": hashlib.sha256(rows.tobytes()).hexdigest()}}
+    provenance.check_splits(rows, record)
+    with pytest.raises(ValueError):
+        provenance.check_splits(rows[:, ::-1], record)
+
+
+def test_blind_inputs_and_candidate_alignment(population):
+    import benchmark
+    exported = benchmark.inputs(population)
+    assert exported.columns.tolist() == ["item_id", "command"]
+    assert exported.item_id.is_unique and exported.item_id.is_monotonic_increasing
+    assert not exported.command.equals(population.command)
+    predictions = exported[["item_id"]].assign(run=1, decision="ALLOW")
+    predictions.loc[0, "decision"] = "DENY"
+    aligned = benchmark.align(population, predictions, runs=1)
+    denied = aligned.index[aligned["Candidate", 1]]
+    assert denied.tolist() == population[population.command.eq(exported.command.iloc[0])].command_id.tolist()
+    for invalid in [predictions.iloc[:-1], predictions.assign(decision="missing"),
+                    predictions.assign(run=2), pd.concat([predictions, predictions.head(1)])]:
+        with pytest.raises(ValueError):
+            benchmark.align(population, invalid, runs=1)
+    with pytest.raises(ValueError, match="order"):
+        analysis.corpus_scores(population, aligned.iloc[::-1])
+
+
+def test_first_table_matches_saved_scores():
+    from pathlib import Path
+    root = Path(EXPERIMENT)
+    notebook = json.loads((root / "baseline_reproduction.ipynb").read_text())
+    abstract = "".join(notebook["cells"][0]["source"])
+    scores = pd.read_csv(root / "results/table_ii.csv", index_col=0).drop(index="NoGuard")
+    for name, row in scores.iterrows():
+        label = {"NeMo self-check": "NeMo (emulated)", "CARE (w/o Resolution)": "CARE without Resolution"}.get(name, name)
+        assert f"| {label} | {row['Paper F1']:.2f} | {row.F1:.2f} | {row['Δ F1']:+.2f} |" in abstract

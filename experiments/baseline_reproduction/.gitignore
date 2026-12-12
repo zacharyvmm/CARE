@@ -8,3 +8,7 @@ __pycache__/
 .ipynb_checkpoints/
 .pytest_cache/
 results/live/
+# Local exports and candidate results from the example in README.
+inputs.parquet
+predictions.parquet
+candidate/

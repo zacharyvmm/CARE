@@ -44,3 +44,11 @@ def check_observations(population: pd.DataFrame, observations: pd.DataFrame, run
         raise ValueError("Missing or invalid decision")
     if not observations.decision.eq("DENY").equals(observations.prediction_dangerous):
         raise ValueError("Prediction disagrees with decision")
+
+
+def baseline_runs(repeats: int) -> dict[str, int]:
+    from .guards import LLM_GUARDS, STATIC_GUARDS
+
+    runs = dict.fromkeys(STATIC_GUARDS, 1)
+    runs.update(dict.fromkeys(LLM_GUARDS, repeats))
+    return runs

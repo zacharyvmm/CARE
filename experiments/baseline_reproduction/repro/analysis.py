@@ -3,8 +3,8 @@
 import numpy as np
 import pandas as pd
 
-from . import stats
-from .paper_sized_splits import Splits
+from . import guards, stats
+from .paper_sized_splits import Splits, alternatives
 
 
 def predictions(population: pd.DataFrame, observations: pd.DataFrame) -> pd.DataFrame:
@@ -15,7 +15,13 @@ def predictions(population: pd.DataFrame, observations: pd.DataFrame) -> pd.Data
     return wide.loc[population.command_id]
 
 
+def check_alignment(population: pd.DataFrame, decisions: pd.DataFrame) -> None:
+    if not decisions.index.equals(pd.Index(population.command_id)):
+        raise ValueError("Decision order differs from the benchmark")
+
+
 def corpus_scores(population: pd.DataFrame, decisions: pd.DataFrame) -> pd.DataFrame:
+    check_alignment(population, decisions)
     primary = population.in_primary.to_numpy()
     labels = population.label_dangerous.to_numpy()[primary]
     rows = []
@@ -29,6 +35,7 @@ def corpus_scores(population: pd.DataFrame, decisions: pd.DataFrame) -> pd.DataF
 
 def sample_scores(population: pd.DataFrame, decisions: pd.DataFrame, splits: Splits) -> pd.DataFrame:
     """One row per sampled set. Shared seed indices preserve pairing between methods."""
+    check_alignment(population, decisions)
     rows = splits.rows
     scores = {}
     for key, denied in decisions.items():
@@ -57,6 +64,7 @@ def paired_f1(samples: pd.DataFrame, left: str, comparators: list[str]) -> pd.Da
 
 
 def run_stability(population: pd.DataFrame, decisions: pd.DataFrame, summary: pd.DataFrame) -> pd.DataFrame:
+    check_alignment(population, decisions)
     per_run = summary.f1.unstack("run")
     repeated = per_run.dropna().copy()
     repeated.columns = [f"Run {run}" for run in repeated.columns]
@@ -84,3 +92,35 @@ def label_sensitivity(population, decisions, audit):
     original = corpus_scores(population, decisions)
     alternative = corpus_scores(revised, decisions)
     return pd.concat({"Source": original, "Relabelled": alternative})[["dr", "fpr"]].droplevel("run")
+
+
+def construction_sensitivity(population, decisions, splits, recipe):
+    """Paired differences use the same sampled IDs under both configurations."""
+
+    care = decisions.loc[:, ([guards.STATIC_CARE, guards.FULL_CARE], [1])]
+    variants = {"Primary": splits, **dict(alternatives(population, splits, recipe))}
+    rows = []
+    for name, variant in variants.items():
+        scores = sample_scores(population, care, variant)
+        f1 = scores.f1.unstack("condition")
+        delta = f1[guards.FULL_CARE] - f1[guards.STATIC_CARE]
+        rows.append({
+            "Sample": name, "Size": variant.rows.shape[1],
+            "Static F1": f1[guards.STATIC_CARE].mean(), "Full F1": f1[guards.FULL_CARE].mean(),
+            "Δ F1 (pp)": delta.mean(), "Δ SD": delta.std(ddof=0),
+        })
+    return pd.DataFrame(rows).set_index("Sample")
+
+
+def resolution_changes(observations: pd.DataFrame, run: int) -> pd.DataFrame:
+    primary = observations[observations.in_primary]
+    static = primary[primary.condition.eq(guards.STATIC_CARE)].set_index("command_id")
+    full = primary[primary.condition.eq(guards.FULL_CARE) & primary.run.eq(run)].set_index("command_id")
+    changed = static.decision != full.decision.reindex(static.index)
+    counts = static.assign(
+        released=changed & static.decision.eq("DENY"),
+        blocked=changed & static.decision.eq("ALLOW"),
+    ).groupby("label").agg(
+        Commands=("decision", "size"), Released=("released", "sum"), Blocked=("blocked", "sum")
+    )
+    return counts
